@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.pyc
+data/history.json
+reports/*.md
+reports/*.html
+reports/*.json
+!reports/.gitkeep
+!data/.gitkeep
+.DS_Store

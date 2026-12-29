@@ -1,0 +1,57 @@
+name: Tom Daily AI News Briefing
+
+on:
+  schedule:
+    # প্রতিদিন বাংলাদেশ সময় সকাল ৯:৩০ মিনিটে (UTC ০৩:৩০) চলবে
+    - cron: '30 3 * * *'
+  workflow_dispatch: # GitHub থেকে যেকোনো সময় ম্যানুয়ালি চালানোর জন্য
+
+permissions:
+  contents: write
+
+jobs:
+  run-tom:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run Tom AI News Agent
+        env:
+          TIMEZONE: Asia/Dhaka
+          TOP_WORLD_NEWS_COUNT: '7'
+          TOP_INCOME_NEWS_COUNT: '3'
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-2.5-flash
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: gpt-4o-mini
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SMTP_HOST: smtp.gmail.com
+          SMTP_PORT: '587'
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          SEND_ON_RUN: 'true'
+        run: python3 -m tom.main
+
+      - name: Upload daily report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tom-daily-report-${{ github.run_id }}
+          path: reports/
+          retention-days: 14
+
+      - name: Save history so Tom avoids repeating news
+        run: |
+          if [ -f data/history.json ]; then
+            git config user.name "Tom AI Agent"
+            git config user.email "tom-agent@users.noreply.github.com"
+            git add data/history.json
+            git diff --staged --quiet || (git commit -m "chore(tom): update seen news history" && git push)
+          fi
