@@ -126,7 +126,7 @@ def get_settings() -> dict:
         "top_world_count": int(os.getenv("TOP_WORLD_NEWS_COUNT", "7")),
         "top_income_count": int(os.getenv("TOP_INCOME_NEWS_COUNT", "3")),
         "gemini_api_key": os.getenv("GEMINI_API_KEY", "").strip(),
-        "gemini_model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip(),
+        "gemini_model": os.getenv("GEMINI_MODEL", "gemini-helium").strip(),
         "openai_api_key": os.getenv("OPENAI_API_KEY", "").strip(),
         "openai_model": os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip(),
         "telegram_bot_token": os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),

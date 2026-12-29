@@ -56,8 +56,64 @@ def _strip_code_fence(text: str) -> str:
     return cleaned.strip()
 
 
-def _call_gemini(prompt: str, api_key: str, model: str) -> str:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+GEMINI_FALLBACK_MODELS = [
+    "gemini-helium",
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+]
+
+
+def _gemini_post(model: str, api_key: str, body: dict, ctx: ssl.SSLContext) -> str:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=55, context=ctx) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return data["candidates"][0]["content"]["parts"][0]["text"]
+
+
+def _discover_gemini_text_models(api_key: str, ctx: ssl.SSLContext) -> List[str]:
+    url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100"
+    req = urllib.request.Request(url, headers={"x-goog-api-key": api_key})
+    with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    found: List[str] = []
+    skip_words = ("image", "video", "tts", "audio", "transcribe", "live", "embed", "imagen", "veo", "nano-banana", "lyria", "decision")
+    for m in data.get("models", []):
+        methods = m.get("supportedGenerationMethods") or []
+        if "generateContent" not in methods:
+            continue
+        name = str(m.get("name") or "").replace("models/", "").strip()
+        if not name or any(sw in name.lower() for sw in skip_words):
+            continue
+        if name.startswith("gemini-"):
+            found.append(name)
+    # Prefer helium / hydrogen / flash-lite / flash first
+    def rank(n: str) -> int:
+        nl = n.lower()
+        if "helium" in nl:
+            return 0
+        if "hydrogen" in nl:
+            return 1
+        if "flash-lite" in nl:
+            return 2
+        if "flash" in nl:
+            return 3
+        return 4
+    found.sort(key=rank)
+    return found[:6]
+
+
+def _call_gemini(prompt: str, api_key: str, preferred_model: str) -> tuple[str, str]:
     body = {
         "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"parts": [{"text": prompt}]}],
@@ -66,16 +122,45 @@ def _call_gemini(prompt: str, api_key: str, model: str) -> str:
             "responseMimeType": "application/json",
         },
     }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
     ctx = ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=45, context=ctx) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return data["candidates"][0]["content"]["parts"][0]["text"]
+    candidates: List[str] = []
+    for m in [preferred_model, *GEMINI_FALLBACK_MODELS]:
+        m = (m or "").strip()
+        if m and m not in candidates:
+            candidates.append(m)
+
+    last_err: Exception | None = None
+    for model in candidates:
+        try:
+            return _gemini_post(model, api_key, body, ctx), model
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", errors="ignore")[:180]
+            except Exception:
+                pass
+            last_err = RuntimeError(f"{model}: HTTP {exc.code} {detail}")
+            if exc.code in (400, 404, 429, 503):
+                continue
+            raise last_err
+        except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError) as exc:
+            last_err = exc
+            continue
+
+    # Dynamic fallback: query available models for this key
+    try:
+        discovered = _discover_gemini_text_models(api_key, ctx)
+        for model in discovered:
+            if model in candidates:
+                continue
+            try:
+                return _gemini_post(model, api_key, body, ctx), model
+            except Exception as exc:
+                last_err = exc
+    except Exception as exc:
+        last_err = last_err or exc
+
+    raise RuntimeError(str(last_err or "No working Gemini model found"))
 
 
 def _call_openai(prompt: str, api_key: str, model: str) -> str:
@@ -187,14 +272,18 @@ def simplify_items(items: List[NewsItem], settings: dict) -> tuple[str, str]:
 
     try:
         if gemini_key:
-            raw_reply = _call_gemini(prompt, gemini_key, settings.get("gemini_model", "gemini-2.5-flash"))
-            mode = "gemini"
-            note = "Gemini AI দিয়ে সহজ বাংলায় ব্যাখ্যা করা হয়েছে।"
+            raw_reply, used_model = _call_gemini(
+                prompt,
+                gemini_key,
+                settings.get("gemini_model", "gemini-helium"),
+            )
+            mode = f"gemini:{used_model}"
+            note = f"Gemini AI ({used_model}) দিয়ে সহজ বাংলায় ব্যাখ্যা করা হয়েছে।"
         elif openai_key:
             raw_reply = _call_openai(prompt, openai_key, settings.get("openai_model", "gpt-4o-mini"))
             mode = "openai"
             note = "OpenAI দিয়ে সহজ বাংলায় ব্যাখ্যা করা হয়েছে।"
-    except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError) as exc:
+    except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError, RuntimeError) as exc:
         mode = "fallback"
         note = f"AI ব্যাখ্যা সার্ভিসে সংযোগ হয়নি ({exc}); তাই সহজ বাংলা টেমপ্লেট মোড ব্যবহার করা হলো।"
 
