@@ -58,10 +58,10 @@ def _strip_code_fence(text: str) -> str:
 
 GEMINI_FALLBACK_MODELS = [
     "gemini-helium",
+    "gemini-3.5-flash-lite",
     "gemini-4-hydrogen",
     "gemini-3.8-flash",
     "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
 ]
 
 
@@ -76,7 +76,7 @@ def _gemini_post(model: str, api_key: str, body: dict, ctx: ssl.SSLContext) -> s
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=55, context=ctx) as resp:
+    with urllib.request.urlopen(req, timeout=25, context=ctx) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     return data["candidates"][0]["content"]["parts"][0]["text"]
 
